@@ -3,12 +3,18 @@ package io.github.jqssun.displaymirror.sunshine;
 import android.content.Context;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.util.Log;
 import io.github.jqssun.displaymirror.Pref;
 import io.github.jqssun.displaymirror.State;
 import java.io.File;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
@@ -16,13 +22,22 @@ import java.net.SocketException;
 import java.net.UnknownHostException;
 import java.util.Enumeration;
 import java.util.HashSet;
-import java.util.List;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import javax.jmdns.JmDNS;
 import javax.jmdns.ServiceInfo;
 
 public class SunshineHost {
   private static final String TAG = "SunshineHost";
+  private static final long IP_SYNC_INTERVAL_MS = 3000;
+  private static final String[] EXCLUDED_IFACE_PREFIXES = {
+    "rmnet", "v4-rmnet", "r_rmnet", "ccmni", "pdp", "wwan", "clat", "seth", "epdg", "ims",
+    "tun", "tap", "ppp", "wg", "dummy", "ifb", "sit", "ip6tnl", "ipsec", "gre"
+  };
   private static volatile boolean running;
 
   public static boolean isRunning() {
@@ -36,60 +51,144 @@ public class SunshineHost {
     }
     running = true;
 
+    Context appContext = context.getApplicationContext();
     String name = Pref.getSunshineDeviceName();
     SunshineServer.setSunshineName(name);
-    Set<String> ips = getWifiIpAddresses(context);
     updateHevcMode();
 
     new Thread(
             () -> {
+              Map<String, JmDNS> dnsServers = new LinkedHashMap<>();
+              Object dnsLock = new Object();
               try {
                 SunshineServer.setFileStatePath(
-                    context.getFilesDir().getAbsolutePath() + "/sunshine_state.json");
-                writeCertAndKey(context);
-                List<JmDNS> dnsServers = new java.util.ArrayList<>();
-                for (String addr : ips) {
-                  try {
-                    JmDNS jmdns = JmDNS.create(InetAddress.getByName(addr));
-                    dnsServers.add(jmdns);
-                    jmdns.registerService(
-                        ServiceInfo.create("_nvstream._tcp.local.", "Mirror", 47989, "Mirror"));
-                    Log.i(TAG, "JmDNS service registered, IP: " + addr);
-                  } catch (Exception e) {
-                    Log.e(TAG, "Failed to register JmDNS service on IP " + addr, e);
+                    appContext.getFilesDir().getAbsolutePath() + "/sunshine_state.json");
+                writeCertAndKey(appContext);
+
+                State.log("publishing Sunshine service name: " + name);
+                synchronized (dnsLock) {
+                  _syncJmDnsServers(appContext, dnsServers);
+                  if (dnsServers.isEmpty()) {
+                    State.log(
+                        "no local or hotspot IP address found yet; Sunshine server still listening");
                   }
                 }
-                new Thread(
+                State.refreshMainActivity();
+
+                Thread serverThread =
+                    new Thread(
                         () -> {
                           try {
                             SunshineServer.start();
-                            for (JmDNS server : dnsServers) {
-                              server.close();
-                            }
                           } catch (Throwable e) {
                             Log.e(TAG, "server thread quit", e);
+                          } finally {
+                            running = false;
+                            synchronized (dnsLock) {
+                              for (JmDNS server : dnsServers.values()) {
+                                _closeQuietly(server);
+                              }
+                              dnsServers.clear();
+                            }
+                            State.refreshMainActivity();
                           }
-                        })
-                    .start();
-                if (ips.isEmpty()) {
-                  State.log("unable to get WiFi IP address");
-                } else {
-                  State.log("publishing Sunshine service name: " + name);
-                  for (String addr : ips) {
-                    State.log("publishing Sunshine IP: " + addr);
+                        },
+                        "SunshineServer");
+                serverThread.start();
+
+                while (running) {
+                  try {
+                    Thread.sleep(IP_SYNC_INTERVAL_MS);
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                  }
+                  if (!running) {
+                    break;
+                  }
+                  boolean changed;
+                  synchronized (dnsLock) {
+                    changed = _syncJmDnsServers(appContext, dnsServers);
+                  }
+                  if (changed) {
+                    State.refreshMainActivity();
                   }
                 }
               } catch (Exception e) {
+                running = false;
+                synchronized (dnsLock) {
+                  for (JmDNS server : dnsServers.values()) {
+                    _closeQuietly(server);
+                  }
+                  dnsServers.clear();
+                }
+                State.refreshMainActivity();
                 Log.e(TAG, "Failed to initialize network service", e);
               }
-            })
+            },
+            "SunshineHostInit")
         .start();
   }
 
+  private static boolean _syncJmDnsServers(Context context, Map<String, JmDNS> dnsServers) {
+    Set<String> ips = getWifiIpAddresses(context);
+    boolean changed = false;
+
+    Iterator<Map.Entry<String, JmDNS>> it = dnsServers.entrySet().iterator();
+    while (it.hasNext()) {
+      Map.Entry<String, JmDNS> entry = it.next();
+      if (!ips.contains(entry.getKey())) {
+        _closeQuietly(entry.getValue());
+        it.remove();
+        changed = true;
+      }
+    }
+
+    for (String addr : ips) {
+      if (dnsServers.containsKey(addr)) {
+        continue;
+      }
+      try {
+        JmDNS jmdns = JmDNS.create(InetAddress.getByName(addr));
+        jmdns.registerService(
+            ServiceInfo.create("_nvstream._tcp.local.", "Mirror", 47989, "Mirror"));
+        dnsServers.put(addr, jmdns);
+        Log.i(TAG, "JmDNS service registered, IP: " + addr);
+        State.log("publishing Sunshine IP: " + addr);
+        changed = true;
+      } catch (Exception e) {
+        Log.e(TAG, "Failed to register JmDNS service on IP " + addr, e);
+      }
+    }
+
+    return changed;
+  }
+
+  private static void _closeQuietly(JmDNS server) {
+    try {
+      server.close();
+    } catch (Exception ignored) {
+    }
+  }
+
+  private static boolean _isExcludedInterface(String name, Set<String> excludedIfaces) {
+    if (name == null || excludedIfaces.contains(name)) {
+      return true;
+    }
+    String lower = name.toLowerCase(Locale.ROOT);
+    for (String prefix : EXCLUDED_IFACE_PREFIXES) {
+      if (lower.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public static Set<String> getWifiIpAddresses(Context context) {
-    Set<String> ips = new HashSet<>();
-    WifiManager wifiManager =
-        (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+    Set<String> ips = new LinkedHashSet<>();
+    Context appContext = context.getApplicationContext();
+
+    WifiManager wifiManager = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
     if (wifiManager != null
         && wifiManager.isWifiEnabled()
         && wifiManager.getConnectionInfo() != null) {
@@ -97,7 +196,10 @@ public class SunshineHost {
       if (ip != 0) {
         byte[] bytes =
             new byte[] {
-              (byte) (ip & 0xFF), (byte) (ip >> 8 & 0xFF), (byte) (ip >> 16 & 0xFF), (byte) (ip >> 24 & 0xFF)
+              (byte) (ip & 0xFF),
+              (byte) (ip >> 8 & 0xFF),
+              (byte) (ip >> 16 & 0xFF),
+              (byte) (ip >> 24 & 0xFF)
             };
         try {
           ips.add(InetAddress.getByAddress(bytes).getHostAddress());
@@ -106,17 +208,61 @@ public class SunshineHost {
         }
       }
     }
+
+    Set<String> excludedIfaces = new HashSet<>();
+    try {
+      ConnectivityManager cm =
+          (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+      if (cm != null) {
+        for (Network network : cm.getAllNetworks()) {
+          NetworkCapabilities nc = cm.getNetworkCapabilities(network);
+          LinkProperties lp = cm.getLinkProperties(network);
+          if (nc == null || lp == null) {
+            continue;
+          }
+          if (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+              || nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            if (lp.getInterfaceName() != null) {
+              excludedIfaces.add(lp.getInterfaceName());
+            }
+          } else if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+              || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            for (LinkAddress la : lp.getLinkAddresses()) {
+              InetAddress addr = la.getAddress();
+              if (addr instanceof Inet4Address
+                  && !addr.isLoopbackAddress()
+                  && !addr.isLinkLocalAddress()) {
+                ips.add(addr.getHostAddress());
+              }
+            }
+          }
+        }
+      }
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Failed to query ConnectivityManager addresses", e);
+    }
+
     try {
       Enumeration<NetworkInterface> nis = NetworkInterface.getNetworkInterfaces();
-      while (nis.hasMoreElements()) {
+      while (nis != null && nis.hasMoreElements()) {
         NetworkInterface ni = nis.nextElement();
-        if (!ni.isUp() || ni.isLoopback()) continue;
+        if (!ni.isUp() || ni.isLoopback() || ni.isPointToPoint() || ni.isVirtual()) {
+          continue;
+        }
+        if (_isExcludedInterface(ni.getName(), excludedIfaces)) {
+          continue;
+        }
         for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
-          if (ia.getAddress() == null) continue;
-          String ip = ia.getAddress().getHostAddress();
-          if (ip != null && ip.startsWith("192.168")) {
-            ips.add(ip);
+          InetAddress addr = ia.getAddress();
+          if (!(addr instanceof Inet4Address)) {
+            continue;
           }
+          if (addr.isLoopbackAddress()
+              || addr.isLinkLocalAddress()
+              || !addr.isSiteLocalAddress()) {
+            continue;
+          }
+          ips.add(addr.getHostAddress());
         }
       }
     } catch (SocketException e) {
