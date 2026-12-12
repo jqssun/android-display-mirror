@@ -149,6 +149,9 @@
     <string name="section_airplay">AirPlay Settings</string>
     <string name="airplay1_mode">Support for legacy 3rd party receivers</string>
     <string name="airplay1_mode_desc">Enable only when used with legacy receivers including Anker Nebula Cast (AirPin) which do not have modern AirPlay support.</string>
+    <string name="airplay_encoder">Video encoder</string>
+    <string name="airplay_encoder_desc">Select a specific H.264 encoder when the automatic choice fails on this device.</string>
+    <string name="airplay_encoder_auto">Automatic</string>
     <string name="about_airplay_notice">This app is not affiliated with Apple.</string>
     <string name="airplay_discover">Scan for AirPlay receivers</string>
     <string name="airplay_no_devices">AirPlay receiver not connected</string>

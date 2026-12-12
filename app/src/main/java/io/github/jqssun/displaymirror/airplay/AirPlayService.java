@@ -269,6 +269,12 @@ public class AirPlayService {
     int height = session != null ? (int) session.streamHeight() : 0;
     encoder = new AirPlayEncoder();
     encoder.start(width, height, pendingFps);
+    if (!encoder.isRunning()) {
+      // no video would ever reach the receiver: don't leave a black screen with audio
+      State.log("AirPlay: encoder unavailable, disconnecting");
+      disconnect();
+      return;
+    }
     if (session != null && encoder.screenWidth > 0 && encoder.screenHeight > 0) {
       session.setAirPlay1FrameSize(encoder.screenWidth, encoder.screenHeight);
     }
