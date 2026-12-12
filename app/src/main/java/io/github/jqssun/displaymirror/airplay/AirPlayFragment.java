@@ -4,6 +4,7 @@ import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -20,6 +21,7 @@ import io.github.jqssun.displaymirror.R;
 import io.github.jqssun.displaymirror.State;
 import io.github.jqssun.displaymirror.dialog.PinDialog;
 import io.github.jqssun.displaymirror.dialog.ResolutionSettingsDialog;
+import java.util.ArrayList;
 import java.util.List;
 
 public class AirPlayFragment extends Fragment {
@@ -69,6 +71,32 @@ public class AirPlayFragment extends Fragment {
           Pref.getPreferences().edit().putBoolean(Pref.KEY_AIRPLAY1_MODE, c).apply();
           airplaylib.Airplaylib.setAirPlay1Mode(c);
         });
+
+    Spinner encoderSpinner = view.findViewById(R.id.airplay_encoder_spinner);
+    List<String> encoders = new ArrayList<>();
+    encoders.add(getString(R.string.airplay_encoder_auto));
+    encoders.addAll(EncoderDiscovery.encoders());
+    ArrayAdapter<String> encoderAdapter =
+        new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item, encoders);
+    encoderAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+    encoderSpinner.setAdapter(encoderAdapter);
+    String selectedEncoder = Pref.getAirPlayEncoder();
+    int selectedIndex = encoders.indexOf(selectedEncoder);
+    encoderSpinner.setSelection(selectedIndex < 0 ? 0 : selectedIndex);
+    encoderSpinner.setOnItemSelectedListener(
+        new AdapterView.OnItemSelectedListener() {
+          @Override
+          public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+            String value = position == 0 ? "" : encoders.get(position);
+            if (!value.equals(Pref.getAirPlayEncoder())) {
+              Pref.getPreferences().edit().putString(Pref.KEY_AIRPLAY_ENCODER, value).apply();
+            }
+          }
+
+          @Override
+          public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
     manageDisplayBtn.setOnClickListener(
         v ->
             ((MainActivity) requireActivity())

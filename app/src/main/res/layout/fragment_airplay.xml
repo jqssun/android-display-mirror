@@ -198,6 +198,34 @@
             <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/airplay1_mode_switch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
         </LinearLayout>
 
+        <!-- Encoder -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/airplay_encoder"
+                android:textAppearance="?attr/textAppearanceBodyLarge" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/airplay_encoder_desc"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?colorOnSurfaceVariant" />
+
+            <Spinner
+                android:id="@+id/airplay_encoder_spinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" />
+        </LinearLayout>
+
         <!-- Output settings -->
         <TextView
             android:layout_width="wrap_content"
