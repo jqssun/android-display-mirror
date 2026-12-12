@@ -9,7 +9,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingTop="8dp">
+        android:paddingTop="8dp"
+        android:paddingBottom="12dp">
 
         <!-- Status -->
         <com.google.android.material.card.MaterialCardView
@@ -230,7 +231,7 @@
             android:layout_height="wrap_content"
             android:paddingHorizontal="16dp"
             android:paddingTop="16dp"
-            android:paddingBottom="16dp"
+            android:paddingBottom="8dp"
             android:text="@string/about_airplay_notice"
             android:textAppearance="?attr/textAppearanceBodySmall"
             android:textColor="?colorOnSurfaceVariant" />
