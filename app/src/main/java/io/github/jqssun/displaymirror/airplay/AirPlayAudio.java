@@ -73,10 +73,22 @@ public class AirPlayAudio {
 
   private void _readLoop(CaptureAudio.PcmStream s) {
     byte[] buf = new byte[READ_SIZE];
+    int diagnosticFrames = 0;
     while (running) {
       try {
         int n = s.read(buf);
         if (n > 0) {
+          // Log a few initial PCM peaks so we can distinguish silent capture
+          // from a failure later in the AirPlay encoder/transport.
+          if (diagnosticFrames < 5) {
+            int peak = 0;
+            for (int i = 0; i + 1 < n; i += 2) {
+              int sample = (short) (((buf[i + 1] & 0xff) << 8) | (buf[i] & 0xff));
+              peak = Math.max(peak, Math.abs(sample));
+            }
+            State.log("AirPlay PCM diagnostic: bytes=" + n + ", peak=" + peak);
+            diagnosticFrames++;
+          }
           AirPlayService.onAudioFrame(n == buf.length ? buf : Arrays.copyOf(buf, n));
         } else {
           // 0 means recorder stopped; < 0 means error
