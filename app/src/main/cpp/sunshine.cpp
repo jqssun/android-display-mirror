@@ -31,6 +31,7 @@ static jclass sunshineServerClass = nullptr;
 static jclass sunshineMouseClass = nullptr;
 
 // one pump feeds all session queues
+static std::mutex mailManLock;
 static std::mutex sampleQueuesLock;
 static std::vector<audio::sample_queue_t> sampleQueues;
 static bool audioPumpStarted = false;
@@ -118,7 +119,10 @@ Java_io_github_jqssun_displaymirror_sunshine_SunshineServer_start(JNIEnv *env, j
 
     deinit = logging::init(1, "/dev/null");
     BOOST_LOG(info) << "start sunshine server"sv;
-    mail::man = std::make_shared<safe::mail_raw_t>();
+    {
+        std::lock_guard<std::mutex> lock(mailManLock);
+        mail::man = std::make_shared<safe::mail_raw_t>();
+    }
     task_pool.start(1);
     
     std::thread httpThread {nvhttp::start};
@@ -265,7 +269,18 @@ Java_io_github_jqssun_displaymirror_sunshine_SunshineServer_setHevcSupported(JNI
 
 JNIEXPORT jboolean JNICALL
 Java_io_github_jqssun_displaymirror_sunshine_SunshineServer_exitServer(JNIEnv *env, jclass clazz) {
-    auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
+    safe::mail_t man;
+    {
+        std::lock_guard<std::mutex> lock(mailManLock);
+        man = mail::man;
+    }
+    if (!man) {
+        return JNI_FALSE;
+    }
+    auto broadcast_shutdown_event = man->event<bool>(mail::broadcast_shutdown);
+    if (!broadcast_shutdown_event) {
+        return JNI_FALSE;
+    }
     broadcast_shutdown_event->raise(true);
     if (stream::session::getRunningSessions() == 0) {
         return JNI_FALSE;
